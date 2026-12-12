@@ -1,0 +1,15 @@
+flowchart TD
+    A([Mulai]) --> B[/Buka aplikasi PPDB/]
+    B --> C[/Isi data pendaftaran/]
+    C --> D{Data lengkap dan valid?}
+    D -- Tidak --> E[/Tampilkan kesalahan/]
+    E --> C
+    D -- Ya --> F[/Tampilkan ringkasan konfirmasi/]
+    F --> G{Pengguna menyetujui?}
+    G -- Tidak --> C
+    G -- Ya --> H[Validasi ulang dan simpan ke MySQL]
+    H --> I{Penyimpanan berhasil?}
+    I -- Tidak --> J[/Tampilkan pesan kegagalan/]
+    J --> C
+    I -- Ya --> K[/Tampilkan hasil pendaftaran/]
+    K --> L([Selesai])

@@ -1,0 +1,21 @@
+flowchart LR
+    siswa([Calon Siswa])
+    subgraph app[ Aplikasi PPDB SMK PGRI 2 Ponorogo ]
+      info((Melihat informasi PPDB))
+      form((Membuka formulir))
+      isi((Mengisi data pendaftaran))
+      valid((Memvalidasi data))
+      ringkasan((Melihat konfirmasi data))
+      kirim((Mengirim pendaftaran))
+      hasil((Melihat hasil pendaftaran))
+    end
+    siswa --- info
+    siswa --- form
+    siswa --- isi
+    siswa --- valid
+    siswa --- ringkasan
+    siswa --- kirim
+    siswa --- hasil
+    form -. include .-> isi
+    isi -. include .-> valid
+    kirim -. include .-> hasil

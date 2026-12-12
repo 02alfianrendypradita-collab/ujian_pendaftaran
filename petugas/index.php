@@ -1,0 +1,61 @@
+<?php
+declare(strict_types=1);
+session_start();
+require_once __DIR__ . '/../app/database.php';
+require_once __DIR__ . '/../app/helpers.php';
+require_once __DIR__ . '/../app/petugas_auth.php';
+$petugas = require_petugas();
+$pdo = db_connection();
+$error = ''; $success = '';
+$statuses = ['menunggu', 'diverifikasi', 'diterima', 'ditolak'];
+$id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT) ?: 0;
+$filterStatus = (string)($_GET['status'] ?? ''); $search = trim((string)($_GET['q'] ?? ''));
+if (!in_array($filterStatus, $statuses, true)) $filterStatus = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postId = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT) ?: 0;
+    if (!petugas_csrf_valid($_POST['csrf'] ?? null)) $error = 'Sesi formulir kedaluwarsa. Muat ulang halaman lalu coba lagi.';
+    elseif ($postId < 1 || !in_array($_POST['status'] ?? '', $statuses, true)) $error = 'Data perubahan tidak valid.';
+    else {
+        try {
+            $columns = $pdo->query('SHOW COLUMNS FROM pendaftaran')->fetchAll(PDO::FETCH_COLUMN);
+            $sets = ['status = :status']; $params = ['status' => $_POST['status'], 'id' => $postId];
+            if (in_array('catatan_admin', $columns, true)) { $sets[] = 'catatan_admin = :catatan'; $params['catatan'] = trim((string)($_POST['catatan_admin'] ?? '')); }
+            if (in_array('verified_by', $columns, true)) { $sets[] = 'verified_by = :verified_by'; $params['verified_by'] = $petugas['id']; }
+            if (in_array('verified_at', $columns, true)) $sets[] = 'verified_at = NOW()';
+            $stmt = $pdo->prepare('UPDATE pendaftaran SET ' . implode(', ', $sets) . ' WHERE id = :id');
+            $stmt->execute($params);
+            if ($stmt->rowCount() >= 0) { $success = 'Pembaruan data pendaftar berhasil disimpan.'; $id = $postId; }
+        } catch (PDOException $e) { error_log('PPDB petugas update error: ' . $e->getMessage()); $error = 'Perubahan belum dapat disimpan. Periksa kembali struktur tabel pendaftaran.'; }
+    }
+}
+
+$stats = ['total' => 0, 'menunggu' => 0, 'diverifikasi' => 0, 'diterima' => 0, 'ditolak' => 0];
+$applications = []; $selected = null;
+try {
+    foreach ($pdo->query('SELECT status, COUNT(*) AS jumlah FROM pendaftaran GROUP BY status') as $row) { $stats['total'] += (int)$row['jumlah']; if (isset($stats[$row['status']])) $stats[$row['status']] = (int)$row['jumlah']; }
+    $hasMajorId = (bool)$pdo->query("SHOW COLUMNS FROM pendaftaran LIKE 'jurusan_id'")->fetch();
+    $dateColumn = $pdo->query("SHOW COLUMNS FROM pendaftaran LIKE 'created_at'")->fetch() ? 'created_at' : 'tanggal_daftar';
+    $numberColumn = $pdo->query("SHOW COLUMNS FROM pendaftaran LIKE 'no_pendaftaran'")->fetch() ? 'p.no_pendaftaran' : 'NULL AS no_pendaftaran';
+    $majorSelect = $hasMajorId ? 'COALESCE(j.kode, "-") AS jurusan, COALESCE(j.nama, "-") AS nama_jurusan' : 'p.jurusan AS jurusan, p.jurusan AS nama_jurusan';
+    $majorJoin = $hasMajorId ? ' LEFT JOIN jurusan j ON j.id = p.jurusan_id' : '';
+    if ($id) {
+        $detailQuery = $pdo->prepare('SELECT p.*, ' . ($numberColumn === 'p.no_pendaftaran' ? 'p.no_pendaftaran' : 'NULL') . ' AS no_pendaftaran' . ($hasMajorId ? ', COALESCE(j.kode, "-") AS kode_jurusan, COALESCE(j.nama, "-") AS nama_jurusan' : ', p.jurusan AS kode_jurusan, p.jurusan AS nama_jurusan') . ' FROM pendaftaran p' . $majorJoin . ' WHERE p.id = :id LIMIT 1');
+        $detailQuery->execute(['id' => $id]); $selected = $detailQuery->fetch() ?: null;
+        if (!$selected && !$error) $error = 'Data pendaftaran tidak ditemukan.';
+    }
+    $where = []; $params = [];
+    if ($filterStatus !== '') { $where[] = 'p.status = :status'; $params['status'] = $filterStatus; }
+    if ($search !== '') { $where[] = '(p.nama_lengkap LIKE :nama OR p.nisn LIKE :nisn OR p.asal_sekolah LIKE :sekolah)'; $term = '%' . $search . '%'; $params['nama'] = $term; $params['nisn'] = $term; $params['sekolah'] = $term; }
+    $sql = 'SELECT p.id, ' . $numberColumn . ', p.nama_lengkap, p.nisn, p.asal_sekolah, p.status, p.' . $dateColumn . ' AS tanggal_daftar, ' . $majorSelect . ' FROM pendaftaran p' . $majorJoin . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY p.' . $dateColumn . ' DESC LIMIT 200';
+    $listQuery = $pdo->prepare($sql); $listQuery->execute($params); $applications = $listQuery->fetchAll();
+} catch (PDOException $e) { error_log('PPDB petugas dashboard error: ' . $e->getMessage()); $error = 'Data pendaftaran belum dapat dimuat dari database.'; }
+$token = petugas_csrf_token();
+?>
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101b35"><title>Dashboard Petugas | PPDB SMK PGRI 2 Ponorogo</title><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/css/admin.css" rel="stylesheet"></head><body class="dashboard-page">
+<aside class="admin-sidebar"><a class="login-brand" href="../index.php"><img class="brand-square-image" src="../assets/images/logo-smk-pgri2.jpg" alt="Logo SMK PGRI 2 Ponorogo"><span>SMK PGRI 2<small>PONOROGO · PPDB</small></span></a><div class="side-caption">RUANG PETUGAS</div><a class="side-link active" href="#ringkasan"><span>▦</span> Ringkasan</a><a class="side-link" href="#antrian"><span>▤</span> Antrian <b><?= number_format($stats['menunggu']) ?></b></a><div class="sidebar-foot"><span class="sidebar-avatar"><?= e(strtoupper(substr($petugas['name'], 0, 1))) ?></span><div><b><?= e($petugas['name']) ?></b><small>Petugas PPDB</small></div><form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?= e($token) ?>"><button class="logout-button" title="Keluar" aria-label="Keluar">↗</button></form></div></aside>
+<main class="admin-main" id="ringkasan"><header class="dashboard-header"><div><div class="dash-kicker">PENERIMAAN PESERTA DIDIK BARU · 2026/2027</div><h1>Ruang petugas</h1><p>Periksa data calon siswa dan catat hasil pemrosesan.</p></div><div class="header-actions"><span class="admin-online"><i></i> <?= e($petugas['name']) ?></span><a class="btn btn-admin-light" href="../index.php" target="_blank">Lihat website ↗</a></div></header>
+<?php if ($error): ?><div class="alert alert-danger"><?= e($error) ?></div><?php endif; ?><?php if ($success): ?><div class="alert alert-success"><?= e($success) ?></div><?php endif; ?>
+<section class="stat-grid"><article class="stat-card stat-total"><div class="stat-label">TOTAL PENDAFTARAN</div><div class="stat-number"><?= number_format($stats['total']) ?></div><div class="stat-foot">Semua pendaftar</div><span class="stat-icon">▤</span></article><article class="stat-card"><div class="stat-label">MENUNGGU DIPROSES</div><div class="stat-number"><?= number_format($stats['menunggu']) ?></div><div class="stat-foot">Perlu ditinjau</div><span class="stat-icon amber">◷</span></article><article class="stat-card"><div class="stat-label">DIVERIFIKASI</div><div class="stat-number"><?= number_format($stats['diverifikasi']) ?></div><div class="stat-foot">Sudah diperiksa</div><span class="stat-icon blue">✓</span></article><article class="stat-card"><div class="stat-label">HASIL KEPUTUSAN</div><div class="stat-number"><?= number_format($stats['diterima'] + $stats['ditolak']) ?></div><div class="stat-foot"><?= number_format($stats['diterima']) ?> diterima · <?= number_format($stats['ditolak']) ?> ditolak</div><span class="stat-icon green">✳</span></article></section>
+<?php if ($selected): ?><section class="panel-card review-panel" id="review"><div class="panel-heading"><div><div class="panel-eyebrow">TINJAU DATA SISWA</div><h2><?= e($selected['nama_lengkap']) ?></h2></div><a href="index.php<?= $filterStatus ? '?status=' . urlencode($filterStatus) : '' ?>" class="panel-arrow">← Kembali ke daftar</a></div><div class="review-layout"><div class="detail-grid"><div><small>NOMOR PENDAFTARAN</small><b><?= e($selected['no_pendaftaran'] ?: 'ID-' . str_pad((string)$selected['id'], 5, '0', STR_PAD_LEFT)) ?></b></div><div><small>NISN</small><b><?= e($selected['nisn']) ?></b></div><div><small>JURUSAN</small><b><?= e($selected['kode_jurusan']) ?> · <?= e($selected['nama_jurusan']) ?></b></div><div><small>ASAL SEKOLAH</small><b><?= e($selected['asal_sekolah']) ?></b></div><div><small>TEMPAT, TANGGAL LAHIR</small><b><?= e($selected['tempat_lahir']) ?>, <?= e(date('d-m-Y', strtotime($selected['tanggal_lahir']))) ?></b></div><div><small>JENIS KELAMIN</small><b><?= e($selected['jenis_kelamin']) ?></b></div><div><small>NOMOR HP</small><b><?= e($selected['no_hp']) ?></b></div><div><small>EMAIL</small><b><?= e((string)($selected['email'] ?? '-')) ?></b></div><div class="detail-wide"><small>ALAMAT</small><b><?= nl2br(e($selected['alamat'])) ?></b></div><div class="detail-wide"><small>STATUS SAAT INI</small><b><span class="status-pill status-<?= e($selected['status']) ?>"><i></i><?= e(ucfirst($selected['status'])) ?></span></b></div></div><form method="post" class="process-form"><input type="hidden" name="csrf" value="<?= e($token) ?>"><input type="hidden" name="id" value="<?= (int)$selected['id'] ?>"><h3>Catat hasil pemeriksaan</h3><label class="form-label" for="status">Status pendaftaran</label><select class="form-select mb-3" id="status" name="status" required><?php foreach ($statuses as $status): ?><option value="<?= e($status) ?>" <?= $selected['status'] === $status ? 'selected' : '' ?>><?= e(ucfirst($status)) ?></option><?php endforeach; ?></select><label class="form-label" for="catatan_admin">Catatan petugas</label><textarea class="form-control mb-3" id="catatan_admin" name="catatan_admin" rows="4" placeholder="Catat hasil pemeriksaan atau hal yang perlu ditindaklanjuti."><?= e((string)($selected['catatan_admin'] ?? '')) ?></textarea><button class="btn btn-admin-primary w-100" type="submit">Simpan hasil pemeriksaan <span>↗</span></button><div class="process-hint">Perubahan akan mencatat akun petugas dan waktu pemeriksaan.</div></form></div></section><?php endif; ?>
+<section class="panel-card application-panel" id="antrian"><div class="panel-heading application-heading"><div><div class="panel-eyebrow">ANTRIAN VERIFIKASI</div><h2>Data pendaftar</h2></div><span class="panel-count">Maks. 200 data terbaru</span></div><form class="filter-bar" method="get"><div class="search-box"><span>⌕</span><input type="search" name="q" value="<?= e($search) ?>" placeholder="Cari nama, NISN, atau asal sekolah"></div><select class="form-select" name="status"><option value="">Semua status</option><?php foreach ($statuses as $status): ?><option value="<?= e($status) ?>" <?= $filterStatus === $status ? 'selected' : '' ?>><?= e(ucfirst($status)) ?></option><?php endforeach; ?></select><button class="btn btn-filter" type="submit">Terapkan</button><?php if ($search || $filterStatus): ?><a href="index.php" class="clear-filter">Reset</a><?php endif; ?></form><div class="table-responsive"><table class="table admin-table align-middle"><thead><tr><th>CALON SISWA</th><th>NISN</th><th>ASAL SEKOLAH</th><th>JURUSAN</th><th>TANGGAL DAFTAR</th><th>STATUS</th><th></th></tr></thead><tbody><?php foreach ($applications as $app): ?><tr><td><div class="applicant-name"><span><?= e(strtoupper(substr($app['nama_lengkap'], 0, 1))) ?></span><b><?= e($app['nama_lengkap']) ?><small><?= e($app['no_pendaftaran'] ?: 'ID-' . str_pad((string)$app['id'], 5, '0', STR_PAD_LEFT)) ?></small></b></div></td><td class="mono"><?= e($app['nisn']) ?></td><td><?= e($app['asal_sekolah']) ?></td><td><span class="major-chip"><?= e($app['jurusan']) ?></span></td><td><?= e(date('d M Y', strtotime($app['tanggal_daftar']))) ?></td><td><span class="status-pill status-<?= e($app['status']) ?>"><i></i><?= e(ucfirst($app['status'])) ?></span></td><td><a class="btn btn-review" href="?id=<?= (int)$app['id'] ?><?= $filterStatus ? '&amp;status=' . urlencode($filterStatus) : '' ?><?= $search ? '&amp;q=' . urlencode($search) : '' ?>#review">Tinjau data →</a></td></tr><?php endforeach; ?><?php if (!$applications): ?><tr><td colspan="7"><div class="empty-state">Tidak ada pendaftaran yang cocok dengan filter.</div></td></tr><?php endif; ?></tbody></table></div></section><footer class="dashboard-footer"><span>© 2026 SMK PGRI 2 Ponorogo · PPDB</span><span>Ruang petugas</span></footer></main></body></html>

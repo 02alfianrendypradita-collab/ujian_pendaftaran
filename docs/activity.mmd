@@ -1,0 +1,17 @@
+flowchart TD
+    A([Mulai]) --> B[Calon siswa membuka halaman PPDB]
+    B --> C[Melihat informasi dan memilih jurusan]
+    C --> D[Mengisi formulir]
+    D --> E{Data lengkap dan format benar?}
+    E -- Tidak --> F[Tampilkan pesan kesalahan]
+    F --> D
+    E -- Ya --> G[Tampilkan ringkasan konfirmasi]
+    G --> H{Setuju mengirim?}
+    H -- Tidak --> D
+    H -- Ya --> I[Server memvalidasi ulang data]
+    I --> J{NISN sudah terdaftar?}
+    J -- Ya --> K[Tampilkan pesan NISN duplikat]
+    K --> D
+    J -- Tidak --> L[Simpan dengan prepared statement ke MySQL]
+    L --> M[Tampilkan bukti pendaftaran]
+    M --> N([Selesai])
